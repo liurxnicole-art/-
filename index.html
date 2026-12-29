@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>星语塔罗 · 数字抽牌仪式</title>
+  <meta name="description" content="模拟真实塔罗占卜过程：78 张韦特塔罗牌加密随机洗牌、自主选牌、独立正逆位、翻牌展示，并按账号保存占卜历史。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Noto+Serif+SC:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="stars"></div>
+
+  <!-- 主页 -->
+  <main id="screen-landing" class="screen active">
+    <div class="orb"><div class="orb-ring"></div><div class="orb-ring r2"></div><span>✦</span></div>
+    <h1 class="title">星语塔罗</h1>
+    <p class="subtitle">TAROT · 静心 · 洗牌 · 择牌 · 翻牌</p>
+    <p class="intro">七十八张牌，映照内心的答案。<br>写下你的问题，凭直觉选出属于你的牌。</p>
+    <div class="fan">
+      <i style="--r:-24deg"></i><i style="--r:-12deg"></i><i style="--r:0deg"></i><i style="--r:12deg"></i><i style="--r:24deg"></i>
+    </div>
+    <button id="btn-enter" class="btn primary big">进入塔罗</button>
+  </main>
+
+  <!-- 选项菜单 -->
+  <section id="screen-menu" class="screen">
+    <h2 class="title small">今天，想问些什么？</h2>
+    <p class="subtitle" id="menu-greet"></p>
+    <div class="menu">
+      <button id="menu-new" class="menu-item glass"><span class="m-icon">✧</span><strong>新建占卜</strong><small>写下问题，洗牌抽牌</small></button>
+      <button id="menu-history" class="menu-item glass"><span class="m-icon">☾</span><strong>历史记录</strong><small>回看过去的每一次占卜</small></button>
+    </div>
+  </section>
+
+  <!-- 账号：登录 / 注册 -->
+  <main id="screen-auth" class="screen">
+    <h2 class="title small">登录星语塔罗</h2>
+    <p class="subtitle">你的占卜记录将保存在你的账号中</p>
+    <div class="auth-card glass">
+      <div class="tabs">
+        <button id="tab-login" class="tab on">登录</button>
+        <button id="tab-register" class="tab">注册</button>
+      </div>
+      <form id="auth-form" autocomplete="off">
+        <input id="auth-nick" class="field" placeholder="昵称" maxlength="20" />
+        <input id="auth-pass" class="field" type="password" placeholder="密码（至少 6 位）" />
+        <input id="auth-pass2" class="field hidden" type="password" placeholder="再次输入密码" />
+        <div id="auth-msg" class="msg"></div>
+        <button id="btn-auth" type="submit" class="btn primary wide">登录</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- 用户栏（登录后显示） -->
+  <nav id="userbar" class="userbar hidden">
+    <button id="btn-user" class="btn ghost user">✦ <b id="user-name"></b> ▾</button>
+    <button id="btn-history" class="btn ghost">历史记录</button>
+  </nav>
+
+  <!-- 页面 1：新建问题 -->
+  <section id="screen-home" class="screen">
+    <h2 class="title small">新建问题</h2>
+    <p class="subtitle">闭上眼，在心中默念你的问题</p>
+    <textarea id="question" class="field question" maxlength="120" placeholder="例如：今天的运势怎么样？"></textarea>
+    <div class="quick" id="quick-q"></div>
+    <h2 class="section-label">选择牌阵</h2>
+    <div class="spreads" id="spread-list"></div>
+    <div id="home-msg" class="msg center"></div>
+    <button id="btn-start" class="btn primary">开始洗牌</button>
+  </section>
+
+  <!-- 页面 2：洗牌与选牌 -->
+  <section id="screen-select" class="screen">
+    <header class="bar">
+      <button id="btn-back" class="btn ghost">← 返回</button>
+      <div class="hint" id="select-hint">请凭直觉选择 3 张牌</div>
+      <div class="slots" id="slots"></div>
+    </header>
+    <p class="q-show" id="select-question"></p>
+    <div class="table" id="table"></div>
+    <button id="btn-reveal" class="btn primary floating" disabled>进入翻牌</button>
+  </section>
+
+  <!-- 页面 3：翻牌 -->
+  <section id="screen-reveal" class="screen">
+    <p class="q-show" id="reveal-question"></p>
+    <h2 class="section-title" id="reveal-title">点击牌面翻开</h2>
+    <div class="spread-result" id="result"></div>
+    <div class="actions">
+      <button id="btn-save" class="btn primary" disabled>保存并退出</button>
+    </div>
+  </section>
+
+  <!-- 历史记录 -->
+  <section id="screen-history" class="screen">
+    <button class="btn ghost top-back" id="btn-history-top-back">← 返回</button>
+    <h2 class="title small">历史记录</h2>
+    <p class="subtitle" id="history-count"></p>
+    <div class="history-list" id="history-list"></div>
+    <div class="actions"><button id="btn-history-back" class="btn outline">← 返回</button></div>
+  </section>
+
+  <!-- 历史详情 -->
+  <section id="screen-detail" class="screen">
+    <p class="q-show" id="detail-question"></p>
+    <p class="subtitle center" id="detail-meta"></p>
+    <div class="spread-result" id="detail-result"></div>
+    <div class="actions">
+      <button id="btn-detail-back" class="btn outline">← 返回历史</button>
+      <button id="btn-detail-del" class="btn danger">删除此记录</button>
+    </div>
+  </section>
+
+  <div id="toast" class="toast"></div>
+
+  <!-- 设置 -->
+  <section id="screen-settings" class="screen">
+    <button class="btn ghost top-back" id="btn-settings-back">← 返回</button>
+    <h2 class="title small">账号设置</h2>
+    <div class="settings">
+      <div class="set-card glass">
+        <h3>账号信息</h3>
+        <div class="set-row"><span>昵称</span><b id="set-nick"></b></div>
+        <div class="set-row"><span>注册时间</span><b id="set-created"></b></div>
+        <div class="set-row"><span>占卜次数</span><b id="set-count"></b></div>
+      </div>
+      <form class="set-card glass" id="pwd-form" autocomplete="off">
+        <h3>修改密码</h3>
+        <input id="pwd-old" class="field" type="password" placeholder="当前密码" />
+        <input id="pwd-new" class="field" type="password" placeholder="新密码（至少 6 位）" />
+        <input id="pwd-new2" class="field" type="password" placeholder="再次输入新密码" />
+        <div id="pwd-msg" class="msg"></div>
+        <button class="btn outline flat" type="submit">确认修改</button>
+      </form>
+      <div class="set-card glass">
+        <h3>数据与账号</h3>
+        <button id="btn-clear-history" class="btn outline flat">清空历史记录</button>
+        <button id="btn-delete-account" class="btn danger flat">注销账号</button>
+      </div>
+      <button id="btn-logout" class="btn primary">退出登录</button>
+    </div>
+  </section>
+
+  <script src="cards.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
