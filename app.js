@@ -1,428 +1,115 @@
-// ===== 牌阵定义 =====
+'使用严格模式';
+// 沿用原项目的牌 id、牌阵键、1=正位/0=逆位和历史数据键，兼容旧记录
 const SPREADS = {
-  single: { name: "单张指引", desc: "一个问题，一张答案", positions: ["指引"] },
-  three: { name: "时间之流", desc: "过去 · 现在 · 未来", positions: ["过去 Past", "现在 Present", "未来 Future"] },
-  choice: { name: "二择一", desc: "现状 · 选择A · 选择B", positions: ["现状", "选择 A", "选择 B"] },
-  five: { name: "五芒星", desc: "现状 · 阻碍 · 根源 · 建议 · 结果", positions: ["现状", "阻碍", "根源", "建议", "结果"] }
+ single:{name:'单张指引',desc:'围绕一件事，换个角度',positions:['指引']},
+ 三:{name:'时间之流',desc:'过去·现在·未来可能',positions:['过去','现在','未来可能']},
+ choice:{name:'二择一',desc:'目的地·选择A·选择B',positions:['目的地','选择A','选择B']},
+ Five:{name:'五张探索',desc:'目的地·阻碍·根源·建议·可能走向',positions:['目的地','阻碍','根源','','可能走向']}
 };
-const QUICK_QUESTIONS = ["今天的运势怎么样？", "我的感情会如何发展？", "近期工作有什么需要注意？", "我该如何做出这个选择？"];
-
-const $ = id => document.getElementById(id);
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
-const store = (k, v) => localStorage.setItem(k, JSON.stringify(v));
-
-function toast(text) {
-  const t = $("toast");
-  t.textContent = text;
-  t.classList.add("show");
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => t.classList.remove("show"), 2000);
-}
-
-function show(screen) {
-  document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
-  $(screen).classList.add("active");
-  $("userbar").classList.toggle("hidden", ["screen-auth", "screen-landing"].includes(screen));
-  window.scrollTo(0, 0);
-}
-
-// ===== 加密随机数 =====
-function randomInt(max) { // [0, max)
-  const buf = new Uint32Array(1);
-  const limit = Math.floor(0x100000000 / max) * max; // 拒绝采样，消除取模偏差
-  do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
-  return buf[0] % max;
-}
-
-// 模块 2：Fisher-Yates 洗牌（每轮只洗一次）
-function shuffle(deck) {
-  const cards = [...deck];
-  for (let i = cards.length - 1; i > 0; i--) {
-    const j = randomInt(i + 1);
-    [cards[i], cards[j]] = [cards[j], cards[i]];
-  }
-  return cards;
-}
-
-// 模块 4：正逆位（1 = 正位，0 = 逆位），选中后独立生成
-const getOrientation = () => randomInt(2);
-
-// ================= 账号系统（本地存储） =================
-// tarot_users: { 昵称: { salt, hash, createdAt } }
-let currentUser = null;
-
-async function hashPassword(password, salt) {
-  const data = new TextEncoder().encode(salt + ":" + password);
-  if (crypto.subtle) {
-    const buf = await crypto.subtle.digest("SHA-256", data);
-    return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
-  }
-  // 兜底：非安全上下文下的简单哈希
-  let h = 5381;
-  for (const b of data) h = ((h << 5) + h + b) | 0;
-  return "f" + (h >>> 0).toString(16);
-}
-const newSalt = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
-
-let authMode = "login";
-function setAuthMode(mode) {
-  authMode = mode;
-  $("tab-login").classList.toggle("on", mode === "login");
-  $("tab-register").classList.toggle("on", mode === "register");
-  $("auth-pass2").classList.toggle("hidden", mode === "login");
-  $("btn-auth").textContent = mode === "login" ? "登录" : "注册并登录";
-  $("auth-msg").textContent = "";
-}
-
-async function submitAuth(e) {
-  e.preventDefault();
-  const nick = $("auth-nick").value.trim();
-  const pass = $("auth-pass").value;
-  const msg = t => ($("auth-msg").textContent = t);
-  const users = load("tarot_users", {});
-
-  if (!nick) return msg("请输入昵称");
-  if (pass.length < 6) return msg("密码至少 6 位");
-
-  if (authMode === "register") {
-    if (users[nick]) return msg("该昵称已被注册");
-    if (pass !== $("auth-pass2").value) return msg("两次输入的密码不一致");
-    const salt = newSalt();
-    users[nick] = { salt, hash: await hashPassword(pass, salt), createdAt: Date.now() };
-    store("tarot_users", users);
-    toast("注册成功，欢迎你 " + nick);
-  } else {
-    const u = users[nick];
-    if (!u || (await hashPassword(pass, u.salt)) !== u.hash) return msg("昵称或密码错误");
-  }
-  localStorage.setItem("tarot_current_user", nick);
-  $("auth-form").reset();
-  enterApp(nick);
-}
-
-function enterApp(nick) {
-  currentUser = nick;
-  $("user-name").textContent = nick;
-  session = load(sessionKey(), null);
-  if (session?.stage === "reveal") renderReveal();
-  else if (session?.stage === "select") { show("screen-select"); renderTable(false); }
-  else goMenu();
-}
-
-function goMenu() {
-  $("menu-greet").textContent = `欢迎回来，${currentUser}`;
-  show("screen-menu");
-}
-
-function logout() {
-  localStorage.removeItem("tarot_current_user");
-  currentUser = null;
-  session = null;
-  setAuthMode("login");
-  show("screen-landing");
-}
-
-// ================= 占卜会话（按账号固定） =================
-let session = null; // { question, spread, shuffledDeck, selected, stage, savedId }
-const sessionKey = () => "tarot_session_" + currentUser;
-const historyKey = () => "tarot_history_" + currentUser;
-const save = () => store(sessionKey(), session);
-const clearSession = () => { localStorage.removeItem(sessionKey()); session = null; };
-
-// ===== 页面 1：新建问题 =====
-let chosenSpread = "three";
-function goHome() {
-  $("question").value = "";
-  $("home-msg").textContent = "";
-  show("screen-home");
-}
-
-function renderSpreads() {
-  $("spread-list").innerHTML = Object.entries(SPREADS).map(([k, s]) => `
-    <button class="spread ${k === chosenSpread ? "on" : ""}" data-k="${k}" id="spread-${k}">
-      <span class="spread-count">${s.positions.length}</span>
-      <strong>${s.name}</strong><small>${s.desc}</small>
-    </button>`).join("");
-  $("spread-list").querySelectorAll(".spread").forEach(b =>
-    b.onclick = () => { chosenSpread = b.dataset.k; renderSpreads(); });
-}
-
-function renderQuick() {
-  $("quick-q").innerHTML = QUICK_QUESTIONS.map(q => `<button class="chip">${q}</button>`).join("");
-  $("quick-q").querySelectorAll(".chip").forEach(c => c.onclick = () => ($("question").value = c.textContent));
-}
-
-function startReading() {
-  const question = $("question").value.trim();
-  if (!question) { $("home-msg").textContent = "请先写下你想问的问题"; $("question").focus(); return; }
-  session = {
-    question,
-    spread: chosenSpread,
-    shuffledDeck: shuffle(TAROT_DECK.map(c => c.id)),
-    selected: [],
-    stage: "select",
-    savedId: null
-  };
-  save();
-  show("screen-select");
-  renderTable(true);
-}
-
-// ===== 页面 2：78 张铺开选牌 =====
-function renderTable(animate) {
-  const need = SPREADS[session.spread].positions.length;
-  const table = $("table");
-  $("select-question").textContent = "「" + session.question + "」";
-  table.innerHTML = "";
-  table.classList.toggle("shuffling", !!animate);
-  session.shuffledDeck.forEach((_, idx) => {
-    const el = document.createElement("button");
-    el.className = "back";
-    el.id = `slot-card-${idx + 1}`;
-    el.setAttribute("aria-label", `第 ${idx + 1} 张牌`);
-    el.style.setProperty("--i", idx);
-    if (session.selected.some(s => s.position === idx + 1)) el.classList.add("picked");
-    el.onclick = () => pick(idx + 1, el);
-    table.appendChild(el);
-  });
-  if (animate) setTimeout(() => table.classList.remove("shuffling"), 1400);
-  updateSelectUI(need);
-}
-
-function pick(position, el) {
-  const need = SPREADS[session.spread].positions.length;
-  const existing = session.selected.findIndex(s => s.position === position);
-  if (existing >= 0) {          // 再次点击取消选择
-    session.selected.splice(existing, 1);
-    el.classList.remove("picked");
-  } else if (session.selected.length < need) {
-    session.selected.push({ position, cardId: null, orientation: null, flipped: false });
-    el.classList.add("picked");
-  }
-  save();
-  updateSelectUI(need);
-}
-
-function updateSelectUI(need) {
-  const names = SPREADS[session.spread].positions;
-  const n = session.selected.length;
-  $("select-hint").textContent = n < need ? `请凭直觉选择 ${need} 张牌（已选 ${n}）` : "选择完成，准备翻牌";
-  $("slots").innerHTML = names.map((p, i) =>
-    `<span class="slot ${session.selected[i] ? "filled" : ""}">${p.split(" ")[0]}</span>`).join("");
-  $("btn-reveal").disabled = n !== need;
-}
-
-// 确认选牌：根据位置取牌 + 独立决定正逆位，结果固定保存
-function confirmSelection() {
-  session.selected = session.selected.map(s => ({
-    ...s,
-    cardId: session.shuffledDeck[s.position - 1],
-    orientation: getOrientation()
-  }));
-  session.stage = "reveal";
-  save();
-  renderReveal();
-}
-
-// ===== 页面 3：翻牌展示 =====
-function cardFace(card) {
-  const big = card.arcana === "major";
-  return `
-    <div class="face-inner" style="--c:${card.color}">
-      <div class="corner tl">${card.numeral}</div>
-      <div class="corner br">${card.numeral}</div>
-      <div class="emblem ${big ? "major" : ""}">${card.glyph}</div>
-      <div class="face-name">${card.chineseName}</div>
-      <div class="face-en">${card.name}</div>
-    </div>`;
-}
-
-function cardsHTML(spread, selected, idPrefix) {
-  const names = SPREADS[spread].positions;
-  return selected.map((s, i) => {
-    const card = TAROT_DECK[s.cardId];
-    const up = s.orientation === 1;
-    return `
-      <div class="reveal-item" style="--d:${i}">
-        <div class="pos-label">${names[i]}</div>
-        <div class="flip ${s.flipped ? "flipped" : ""}" data-i="${i}" id="${idPrefix}-${i + 1}">
-          <div class="flip-inner">
-            <div class="side back-side"></div>
-            <div class="side front-side ${up ? "" : "reversed"}">${cardFace(card)}</div>
-          </div>
-        </div>
-        <div class="info ${s.flipped ? "show" : ""}">
-          <div class="info-name">${card.chineseName}</div>
-          <div class="info-en">${card.name}</div>
-          <span class="badge ${up ? "up" : "rev"}">${up ? "正位 Upright" : "逆位 Reversed"}</span>
-          <div class="info-pos">来自第 ${s.position} 张</div>
-        </div>
-      </div>`;
-  }).join("");
-}
-
-function renderReveal() {
-  show("screen-reveal");
-  $("reveal-question").textContent = "「" + session.question + "」";
-  $("result").innerHTML = cardsHTML(session.spread, session.selected, "reveal-card");
-  $("result").querySelectorAll(".flip").forEach(f => f.onclick = () => {
-    const i = +f.dataset.i;
-    if (session.selected[i].flipped) return;
-    session.selected[i].flipped = true;
-    save();
-    f.classList.add("flipped");
-    f.parentElement.querySelector(".info").classList.add("show");
-    updateRevealState();
-  });
-  updateRevealState();
-}
-
-function updateRevealState() {
-  const all = session.selected.every(s => s.flipped);
-  $("reveal-title").textContent = all ? "牌已揭示" : "点击牌面，依次翻开";
-  $("btn-save").disabled = !all;
-}
-
-// ================= 历史记录 =================
-function saveToHistory() {
-  if (session.savedId) return;
-  const list = load(historyKey(), []);
-  const record = {
-    id: Date.now().toString(36) + randomInt(1e6).toString(36),
-    question: session.question,
-    spread: session.spread,
-    cards: session.selected.map(({ position, cardId, orientation }) => ({ position, cardId, orientation })),
-    createdAt: Date.now()
-  };
-  list.unshift(record);
-  store(historyKey(), list);
-  clearSession();
-  toast("已保存到历史记录");
-  goMenu();
-}
-
-const fmtTime = t => new Date(t).toLocaleString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-
-let historyReturn = "screen-menu";
-function openHistory() {
-  const active = document.querySelector(".screen.active")?.id;
-  if (active && !["screen-history", "screen-detail"].includes(active)) historyReturn = active;
-  renderHistory();
-  show("screen-history");
-}
-
-function renderHistory() {
-  const list = load(historyKey(), []);
-  $("history-count").textContent = list.length ? `共 ${list.length} 次占卜` : "";
-  if (!list.length) {
-    $("history-list").innerHTML = `<div class="empty">还没有任何记录<br><small>完成一次占卜并点击「保存到历史」吧</small></div>`;
-    return;
-  }
-  $("history-list").innerHTML = list.map(r => `
-    <button class="history-item glass" data-id="${r.id}" id="history-${r.id}">
-      <div class="h-top"><span class="h-spread">${SPREADS[r.spread].name}</span><span class="h-time">${fmtTime(r.createdAt)}</span></div>
-      <div class="h-q">${esc(r.question)}</div>
-      <div class="h-cards">${r.cards.map(c => {
-        const card = TAROT_DECK[c.cardId];
-        return `<span class="mini ${c.orientation ? "" : "rev"}" style="--c:${card.color}"><i>${card.glyph}</i>${card.chineseName}${c.orientation ? "" : "·逆"}</span>`;
-      }).join("")}</div>
-    </button>`).join("");
-  $("history-list").querySelectorAll(".history-item").forEach(b => b.onclick = () => openDetail(b.dataset.id));
-}
-
-let detailId = null;
-function openDetail(id) {
-  const r = load(historyKey(), []).find(x => x.id === id);
-  if (!r) return;
-  detailId = id;
-  $("detail-question").textContent = "「" + r.question + "」";
-  $("detail-meta").textContent = `${SPREADS[r.spread].name} · ${fmtTime(r.createdAt)}`;
-  $("detail-result").innerHTML = cardsHTML(r.spread, r.cards.map(c => ({ ...c, flipped: true })), "detail-card");
-  show("screen-detail");
-}
-
-function deleteDetail() {
-  if (!confirm("确定删除这条占卜记录吗？")) return;
-  store(historyKey(), load(historyKey(), []).filter(x => x.id !== detailId));
-  if (session?.savedId === detailId) { session.savedId = null; save(); }
-  toast("已删除");
-  openHistory();
-}
-
-// ===== 事件绑定 =====
-$("tab-login").onclick = () => setAuthMode("login");
-$("tab-register").onclick = () => setAuthMode("register");
-$("auth-form").onsubmit = submitAuth;
-$("btn-logout").onclick = logout;
-$("btn-history").onclick = openHistory;
-$("btn-history-back").onclick = goHome;
-$("btn-history-top-back").onclick = goHome;
-$("btn-settings-back").onclick = goHome;
-$("btn-user").onclick = openSettings;
-
-// ================= 设置 =================
-function openSettings() {
-  const u = load("tarot_users", {})[currentUser];
-  $("set-nick").textContent = currentUser;
-  $("set-created").textContent = u?.createdAt ? fmtTime(u.createdAt) : "—";
-  $("set-count").textContent = load(historyKey(), []).length + " 次";
-  $("pwd-form").reset();
-  $("pwd-msg").textContent = "";
-  show("screen-settings");
-}
-
-$("pwd-form").onsubmit = async e => {
-  e.preventDefault();
-  const msg = t => ($("pwd-msg").textContent = t);
-  const users = load("tarot_users", {});
-  const u = users[currentUser];
-  if ((await hashPassword($("pwd-old").value, u.salt)) !== u.hash) return msg("当前密码错误");
-  const p = $("pwd-new").value;
-  if (p.length < 6) return msg("新密码至少 6 位");
-  if (p !== $("pwd-new2").value) return msg("两次输入的新密码不一致");
-  u.salt = newSalt();
-  u.hash = await hashPassword(p, u.salt);
-  store("tarot_users", users);
-  $("pwd-form").reset();
-  msg("");
-  toast("密码已修改");
-};
-
-$("btn-clear-history").onclick = () => {
-  if (!confirm("确定清空全部历史记录吗？此操作无法恢复。")) return;
-  localStorage.removeItem(historyKey());
-  $("set-count").textContent = "0 次";
-  toast("历史记录已清空");
-};
-
-$("btn-delete-account").onclick = () => {
-  if (!confirm(`确定注销账号「${currentUser}」吗？所有历史记录将被删除且无法恢复。`)) return;
-  const users = load("tarot_users", {});
-  delete users[currentUser];
-  store("tarot_users", users);
-  localStorage.removeItem(historyKey());
-  localStorage.removeItem(sessionKey());
-  toast("账号已注销");
-  logout();
-};
-$("btn-detail-back").onclick = openHistory;
-$("btn-detail-del").onclick = deleteDetail;
-
-$("btn-start").onclick = startReading;
-$("btn-reveal").onclick = confirmSelection;
-$("btn-save").onclick = saveToHistory;
-$("btn-back").onclick = () => { clearSession(); goMenu(); };
-
-$("btn-enter").onclick = () => {
-  const remembered = localStorage.getItem("tarot_current_user");
-  if (remembered && load("tarot_users", {})[remembered]) enterApp(remembered);
-  else show("screen-auth");
-};
-$("menu-new").onclick = goHome;
-$("menu-history").onclick = openHistory;
-
-// ===== 启动 =====
-renderSpreads();
-renderQuick();
-show("screen-landing");
+const QUICK_QUESTIONS=['我可以怎样照顾今天的自己？','最近的工作有什么值得注意的？','这段关系里，我需要看清楚什么？','做这个选择之前，我希望清楚什么？'];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&','<':'<','>':'>','"':'"',"'":'''}[c]));
+const memoryStore=new Map();
+function load(k,d){if(memoryStore.has(k))return memoryStore.get(k);try{return JSON.parse(localStorage.getItem(k))??d;}catch{return d;}}
+function store(k,v){try{localStorage.setItem(k,JSON.stringify(v));memoryStore.delete(k);return true;}catch{memoryStore.set(k,v);toast('浏览器无法保存数据：本次结果仅在当前页面保留，请先导出。');return false;}}
+function remove(k){memoryStore.delete(k);try{localStorage.removeItem(k);}catch{toast('无法清除浏览器数据，请检查存储权限。');}}
+function toast(t){$('toast').textContent=t;$('toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').classList.remove('show'),2800);}
+let currentUser=null,session=null,chosenSpread='three',detailId=null,authMode='login',historyReturn='screen-menu',settingsReturn='screen-menu',libraryFilter='all';
+const profileId=()=>currentUser||'guest';
+const sessionKey=()=>'tarot_session_'+profileId();
+const historyKey=()=>'tarot_history_'+profileId();
+const dailyKey=()=>'tarot_daily_'+profileId();
+const prefsKey=()=>'tarot_prefs_'+profileId();
+const defaults={reversals:true,motion:false,theme:'light'};
+let prefs={...defaults};
+const fmtTime=t=>new Date(t).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+function localDate(d=new Date()){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+function randomInt(max){if(!Number.isInteger(max)||max<1)throw new Error('随机范围无效');const b=new Uint32Array(1),limit=Math.floor(0x100000000/max)*max;do{crypto.getRandomValues(b);}while(b[0]>=limit);return b[0]%max;}
+function shuffle(deck){const a=[...deck];for(let i=a.length-1;i>0;i--){const j=randomInt(i+1);[a[i],a[j]]=[a[j],a[i]];}return a;}
+const getOrientation=()=>prefs.reversals?randomInt(2):1;
+const save=()=>store(sessionKey(),session);
+function clearSession(){remove(sessionKey());session=null;}
+function validSelected(s){return s&&Number.isInteger(s.cardId)&&s.cardId>=0&&s.cardId<78&&(s.orientation===0||s.orientation===1);}
+function validSession(s){return !!(s&&SPREADS[s.spread]&&Array.isArray(s.selected)&&Array.isArray(s.shuffledDeck)&&s.shuffledDeck.length===78&&new Set(s.shuffledDeck).size===78&&s.shuffledDeck.every(x=>Number.isInteger(x)&&x>=0&&x<78)&&['select','reveal'].includes(s.stage)&&s.selected.length<=SPREADS[s.spread].positions.length&&s.selected.every(c=>Number.isInteger(c.position)&&c.position>=1&&c.position<=78)&&new Set(s.selected.map(c=>c.position)).size===s.selected.length&&(s.stage!=='reveal'||(s.selected.length===SPREADS[s.spread].positions.length&&s.selected.every(validSelected))));}
+function histories(){const a=load(historyKey(),[]);return Array.isArray(a)?a.filter(r=>r&&SPREADS[r.spread]&&Array.isArray(r.cards)&&r.cards.length===SPREADS[r.spread].positions.length&&r.cards.every(validSelected)):[];}
+function applyPrefs(){prefs={...defaults,...load(prefsKey(),{})};document.documentElement.dataset.theme=prefs.theme;document.documentElement.classList.toggle('reduce-motion',!!prefs.motion);}
+function show(screen){document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===screen));const group=({'screen-menu':'home','screen-home':'home','screen-select':'home','screen-reveal':'home','screen-daily':'daily','screen-library':'library','screen-history':'history','screen-detail':'history'})[screen];document.querySelectorAll('[data-nav]').forEach(b=>{b.classList.toggle('active',b.dataset.nav===group);if(b.dataset.nav===group)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});window.scrollTo(0,0);const h=$(screen).querySelector('h1');if(h){h.tabIndex=-1;h.focus({preventScroll:true});}}
+函数 goMenu(){$('menu-greet').textContent=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})+(currentUser?`，${currentUser}，你好`:'');$('menu-daily').textContent=getDaily()?'查看今日之牌':'撤回今日之牌';const old=$('resume-session');if(old)old.remove();if(validSession(session)){const b=document.createElement('button');b.id='resume-session';b.className='反向链接resume-link';b.textContent='继续上一次尚未完成的抽牌';b.onclick=()=>{if(session.stage==='reveal')renderReveal();else{show('screen-select');renderTable(false);}};document.querySelector('.hero-copy').append(b);}show('screen-menu');}
+function enterApp(nick){currentUser=nick;$('user-name').textContent=nick||'访客';session=load(sessionKey(),null);if(!validSession(session))session=null;applyPrefs();goMenu();}
+function logout(){remove('tarot_current_user');enterApp(null);toast('已切换为访客，原资料仍保留在设备上。');}
+function goHome(){if(session&&!confirm('还有一次未完成的抽牌。开始新的抽牌会替换它，是否继续？'))return;$('question').value='';$('home-msg').textContent='';show('screen-home');}
+function renderSpreads(){$('spread-list').innerHTML=Object.entries(SPREADS).map(([k,s])=>`<button class="spread ${k===chosenSpread?'on':''}" data-k="${k}" aria-pressed="${k===chosenSpread}"><span class="spread-count">${s.positions.length}<small>张</small></span><strong>${s.name}</strong><small>${s.desc}</small></button>`).join('');$('spread-list').querySelectorAll('button').forEach(b=>b.onclick=()=>{chosenSpread=b.dataset.k;renderSpreads();$('spread-list').querySelector(`[data-k="${chosenSpread}"]`).focus();});}
+function renderQuick(){$('quick-q').innerHTML=QUICK_QUESTIONS.map(q=>`<button class="chip">${q}</button>`).join('');$('quick-q').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('question').value=b.textContent;$('question').focus();});}
+function startReading(){const q=$('question').value.trim();if(!q){$('home-msg').textContent='请先写下你想问的问题。';$('question').focus();return;}session={question:q,spread:chosenSpread,shuffledDeck:shuffle(TAROT_DECK.map(c=>c.id)),selected:[],stage:'select',savedId:null};save();show('screen-select');renderTable(true);}
+function renderTable(animate){const table=$('table');$('select-question').textContent=session.question;table.classList.toggle('shuffling',animate&&!prefs.motion);table.innerHTML=session.shuffledDeck.map((_,i)=>`<button class="back ${session.selected.some(s=>s.position===i+1)?'picked':''}" style="--i:${i}" data-slot="${i+1}" aria-label="第 ${i+1} 张牌" aria-pressed="${session.selected.some(s=>s.position===i+1)}"><span aria-hidden="true">✳</span></button>`).join('');table.querySelectorAll('button').forEach(b=>b.onclick=()=>pick(+b.dataset.slot,b));if(animate)setTimeout(()=>table.classList.remove('shuffling'),1000);updateSelectUI();}
+function pick(position,el){if(session?.stage!=='select')return;const need=SPREADS[session.spread].positions.length,i=session.selected.findIndex(s=>s.position===position);if(i>=0)session.selected.splice(i,1);else if(session.selected.length<need)session.selected.push({position,cardId:null,orientation:null,flipped:false});else return toast('已选足够张数，可先取消一张再换选。');const picked=session.selected.some(s=>s.position===position);el.classList.toggle('picked',picked);el.setAttribute('aria-pressed',String(picked));save();updateSelectUI();}
+function updateSelectUI(){const names=SPREADS[session.spread].positions,n=session.selected.length;$('select-hint').textContent=n<names.length?`选择${names.length}张牌，已选${n}张`:'选好了，可以进入翻牌';$('slots').innerHTML=names.map((p,i)=>`<span class="slot ${session.selected[i]?'filled':''}">${p}</span>`).join('');$('btn-reveal').disabled=n!==names.length;}
+function confirmSelection(){if(session?.stage!=='select'||session.selected.length!==SPREADS[session.spread].positions.length)return;session.selected=session.selected.map(s=>({...s,cardId:session.shuffledDeck[s.position-1],orientation:getOrientation()}));session.stage='reveal';save();renderReveal();}
+functionmissingFace(card){return `<span class="missing-face"><span>${esc(card.chineseName)}</span><small>牌图暂缺</small><small>牌义可正常查看</small></span>`;}
+function cardFace(card){return `<span class="face-inner">${card.imageAvailable?`<img class="card-art" src="${card.image}" alt="${esc(card.chineseName)}原始牌面" width="500" height="866">`:missingFace(card)}</span>`;}
+function wireImages(root){root.querySelectorAll('img.card-art').forEach(img=>img.onerror=()=>{const card=TAROT_DECK.find(c=>c.image===img.getAttribute('src'));if(card){const wrap=document.createElement('span');wrap.innerHTML=missingFace(card);img.replaceWith(wrap.firstElementChild);}});}
+const meaningFor=(card,o)=>o===1?card.upright:card.reversed;
+function keywordsHTML(words){return `<div class="keywords">${words.map(w=>`<span>${esc(w)}</span>`).join('')}</div>`;}
+function cardsHTML(spread,selected,prefix){return selected.map((s,i)=>{const card=TAROT_DECK[s.cardId],up=s.orientation===1,m=meaningFor(card,s.orientation);return `<article class="reveal-item"><div class="pos-label">${SPREADS[spread].positions[i]}</div><button class="flip ${s.flipped?'flipped':''}" data-i="${i}" id="${prefix}-${i+1}" aria-label="${s.flipped?`${card.chineseName}，${up?'正位':'逆位'}`:`翻开${SPREADS[spread].positions[i]}的牌`}" aria-expanded="${!!s.flipped}"><span class="flip-inner"><span class="side back-side" aria-hidden="true"><span>✳</span></span><span class="side front-side ${up?'':'reversed'}" ${s.flipped?'':'aria-hidden="true"'}>${cardFace(card)}</span></span></button><div class="info ${s.flipped?'show':''}" ${s.flipped?'':'hidden'}><h2 class="info-name">${card.chineseName}</h2><p class="info-en">${card.name}</p><span class="badge ${up?'up':'rev'}">${up?'正位':'逆位'}</span>${keywordsHTML(m.keywords)}<p class="meaning-summary">${esc(m.meaning)}</p><button class="text-link" data-card="${card.id}" data-orientation="${s.orientation}">查看完整牌义</button></div></article>`;}).join('');}
+function bindDetails(root){root.querySelectorAll('[data-card]').forEach(b=>b.onclick=()=>openCard(+b.dataset.card,+(b.dataset.orientation??1)));wireImages(root);}
+function renderReveal(){show('screen-reveal');$('reveal-question').textContent=session.question;$('result').innerHTML=cardsHTML(session.spread,session.selected,'reveal-card');$('result').querySelectorAll('.flip').forEach(b=>b.onclick=()=>flipCard(+b.dataset.i));bindDetails($('result'));updateRevealState();}
+function flipCard(i){if(session?.stage!=='reveal'||session.selected[i].flipped)return;const s=session.selected[i];s.flipped=true;save();const b=$(`reveal-card-${i+1}`);b.classList.add('flipped');b.setAttribute('aria-expanded','true');b.setAttribute('aria-label',`${TAROT_DECK[s.cardId].chineseName}，${s.orientation===1?'正位':'逆位'}`);b.querySelector('.front-side').removeAttribute('aria-hidden');const info=b.parentElement.querySelector('.info');info.hidden=false;info.classList.add('show');updateRevealState();}
+function updateRevealState(){const all=session.selected.every(s=>s.flipped);$('reveal-title').textContent=all?'你的牌，已经翻开':'依次翻开你的牌';$('btn-save').disabled=!all;$('btn-flip-all').hidden=all;}
+function saveToHistory(){if(!session||!session.selected.every(s=>s.flipped))return;const list=histories();list.unshift({id:Date.now().toString(36)+randomInt(1e6).toString(36),question:session.question,spread:session.spread,cards:session.selected.map(({position,cardId,orientation})=>({position,cardId,orientation})),createdAt:Date.now()});if(!store(historyKey(),list))return;clearSession();toast('这次抽牌已保存。');goMenu();}
+function openHistory(){const active=document.querySelector('.screen.active')?.id;if(active&&!['screen-history','screen-detail'].includes(active))historyReturn=active;renderHistory();show('screen-history');}
+function renderHistory(){const list=histories();$('history-count').textContent=`已保存 ${list.length} 次抽牌 · 仅存于本设备`;$('history-list').innerHTML=list.length?list.map(r=>`<button class="history-item" data-id="${esc(r.id)}"><span class="h-top"><span>${SPREADS[r.spread].name}</span><time>${fmtTime(r.createdAt)}</time></span><strong class="hq">${esc(r.question)}</strong><span class="h-cards">${r.cards.map(s=>{const c=TAROT_DECK[s.cardId];return `<span class="mini">${c.imageAvailable?`<img src="${c.image}" alt="" loading="lazy" class="${s.orientation===0?'rotate':''}">`:''}<span>${c.chineseName}<small>${s.orientation===1?'正位':'逆位'}</small></span></span>`;}).join('')}</span></button>`).join(''):`<div class="empty"><h2>还没有留下记录</h2><p>完成抽牌后，点击「保存本次抽牌」，就可以在这里回看。</p><button id="empty-start" class="btn大纲">开始一次抽牌</button></div>`;$('history-list').querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>openDetail(b.dataset.id));if($('empty-start'))$('empty-start').onclick=goHome;}
+function openDetail(id){const r=histories().find(x=>x.id===id);if(!r)return;detailId=id;$('detail-question').textContent=r.question;$('detail-meta').textContent=`${SPREADS[r.spread].name} · ${fmtTime(r.createdAt)}`;$('detail-result').innerHTML=cardsHTML(r.spread,r.cards.map(c=>({...c,flipped:true})),'detail-card');$('detail-result').querySelectorAll('.flip').forEach((b,i)=>b.onclick=()=>openCard(r.cards[i].cardId,r.cards[i].orientation));bindDetails($('detail-result'));show('screen-detail');}
+function deleteDetail(){if(!confirm('删除这个抽牌记录？此操作无法恢复。'))return;store(historyKey(),histories().filter(x=>x.id!==detailId));toast('记录已删除。');openHistory();}
+// 每个本地资料、每个本地日期仅生成一次；跨日由日期键自动区分
+function dailyRecords(){const d=load(dailyKey(),{});return d&&typeof d==='object'&&!Array.isArray(d)?d:{};}
+function getDaily(){const r=dailyRecords()[localDate()];return r&&validSelected(r)?r:null;}
+function openDaily(){show('screen-daily');renderDaily();}
+function drawDaily(){if(getDaily())return renderDaily();const records=dailyRecords(),r={cardId:randomInt(78),orientation:getOrientation(),createdAt:Date.now(),note:''};records[localDate()]=r;if(store(dailyKey(),records))renderDaily();else{memoryStore.set(dailyKey(),records);renderDaily(r);}}
+function renderDaily(temporary=null){$('daily-date').textContent=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'});const r=temporary||getDaily();if(!r){$('daily-content').innerHTML=`<div class="daily-empty"><div class="daily-deck back-side" aria-hidden="true"><span>✳</span></div><div><h2>今天，会从哪个角度开始？</h2><p>静一静，给自己抽一张牌。<br>看看今天的整体主题，再带走一条小建议。</p><button id="draw-daily" class="btn Primary">抽取今日之牌</button><small>同一资料一天一张，刷新不重抽。${prefs.reversals?'正逆位各有一半机会。':'当前只抽正位。'}</small></div></div>`;$('draw-daily').onclick=drawDaily;return;}const card=TAROT_DECK[r.cardId],m=meaningFor(card,r.orientation);$('daily-content').innerHTML=`<div class="daily-reading"><div class="daily-image"><div class="daily-face ${r.orientation===0?'rotate':''}">${cardFace(card)}</div><button class="text-link" data-card="${card.id}" data-orientation="${r.orientation}">认识这张牌</button></div><div class="daily-text"><span class="badge ${r.orientation===1?'up':'rev'}">今日之牌 · ${r.orientation===1?'正位':'逆位'}</span><h2>${card.chineseName}</h2><p class="info-en">${card.name}</p>${keywordsHTML(m.keywords)}<section><h3>今日整体提示</h3><p>${esc(m.meaning)}</p></section><section class="advice-box"><h3>今天可以试试</h3><p>${esc(m.advice)}</p></section><section class="journal"><label for="daily-note">留一条给今天的自己</label><textarea id="daily-note" class="field" maxlength="500" placeholder="这张牌让你想到什么？">${esc(r.note||'')}</textarea><div class="journal-bottom"><small>仅保存在本设备，不会上传。</small><button id="save-daily-note" class="btnoutline flat">保存感想</button></div><p id="daily-note-status" class="inline-note" aria-live="polite"></p></section><p class="inline-note">今天的牌已固定，明天可以再抽。修改逆位设置不会改变今天的结果。</p></div></div>`;bindDetails($('daily-content'));const displayedDate=localDate();$('save-daily-note').onclick=()=>{const all=dailyRecords();all[displayedDate]={...r,note:$('daily-note').value.trim()};if(store(dailyKey(),all)){$('daily-note-status').textContent='感想已保存。';toast('感想已保存。');}};}
+// 日期变更时只不需要编辑感想在刷新；保存按钮仍写回原日期，防止跨午夜错存
+let observedDate=localDate();setInterval(()=>{const next=localDate();if(next!==observedDate){observedDate=next;if(document.querySelector('.screen.active')?.id==='screen-daily'&&document.activeElement?.id!=='daily-note')renderDaily();}},30000);
+const categories=[['all','全部'],['major','大阿尔卡纳'],['Wands','权杖'],['Cups','圣杯'],['Swords','宝剑'],['Pentacles','星币']];
+function openLibrary(){show('screen-library');renderLibrary();}
+function renderLibrary(){const q=$('library-search').value.trim().toLowerCase();$('library-filters').innerHTML=categories.map(([k,n])=>`<button class="filter ${libraryFilter===k?'on':''}" data-filter="${k}" aria-pressed="${libraryFilter===k}">${n}</button>`).join('');$('library-filters').querySelectorAll('button').forEach(b=>b.onclick=()=>{libraryFilter=b.dataset.filter;renderLibrary();$('library-filters').querySelector(`[data-filter="${libraryFilter}"]`).focus();});const list=TAROT_DECK.filter(c=>(libraryFilter==='all'||c.arcana===libraryFilter||c.suit===libraryFilter)&&[c.chineseName,c.name,...c.upright.keywords,...c.reversed.keywords].join(' ').toLowerCase().includes(q));$('library-count').textContent=`共 ${list.length} 张${libraryFilter==='all'&&!q?' · 当前有 76 张原图，另有 2 张可读牌义':''}`;$('library-grid').innerHTML=list.length?list.map(c=>`<button class="library-card" data-card="${c.id}"><span class="library-image">${c.imageAvailable?`<img class="card-art" src="${c.image}" loading="lazy" decode="async" alt="${c.chineseName}牌面" width="500" height="866">`:missingFace(c)}</span><strong>${c.chineseName}</strong><span class="library-en">${c.name}</span><span class="library-words">${c.upright.keywords.join(' / ')}</span></button>`).join(''):'<div class="empty"><h2>没有匹配的牌</h2><p>尝试更短的牌名或其他关键词，也可以切换分类。</p></div>';bindDetails($('library-grid'));}
+function openCard(id,orientation=1){const c=TAROT_DECK[id];if(!c)return;const up=orientation===1;$('card-dialog-content').innerHTML=`<div class="card-detail"><div class="detail-image ${up?'':'rotate'}">${cardFace(c)}</div><div><p class="date-line">${c.arcana==='major'?'大阿尔卡纳':SUITS.find(s=>s.en===c.suit).zh+'组'}</p><h2 id="card-dialog-title">${c.chineseName}</h2><p class="info-en">${c.name}</p><p class="inline-note">${up?'正位牌面':'逆位牌面（原图旋转） 180°）'}${c.imageAvailable?'':' · 目前尚未提供此牌图片'}</p><section class="meaning-block ${up?'chosen':''}"><h3>正位</h3>${keywordsHTML(c.upright.keywords)}<p>${esc(c.upright.meaning)}</p><p class="meaning-advice">可以尝试：${esc(c.upright.advice)}</p></section><section class="meaning-block ${up?'':'chosen'}"><h3>逆位</h3>${keywordsHTML(c.reversed.keywords)}<p>${esc(c.reversed.meaning)}</p><p class="meaning-advice">可以尝试：${esc(c.reversed.advice)}</p></section><p class="inline-note">逆位不是简单的“坏结果”，也可能表示内在状态、延迟或需要调整的方向。</p></div></div>`;wireImages($('card-dialog-content'));if(!$('card-dialog').open)$('card-dialog').showModal();}
+function openSettings(){const active=document.querySelector('.screen.active')?.id;if(active!=='screen-settings')settingsReturn=active||'screen-menu';const u=load('tarot_users',{})[currentUser];$('set-nick').textContent=currentUser||'访客';$('set-created').textContent=u?.createdAt?fmtTime(u.createdAt):'无需注册';$('set-count').textContent=histories().length+' 次';$('pref-reversals').checked=!!prefs.reversals;$('pref-motion').checked=!!prefs.motion;$('pref-theme').value=prefs.theme;$('pwd-form').hidden=!currentUser;$('btn-auth-entry').hidden=!!cur rentUser;$('btn-logout').hidden=!currentUser;$('btn-delete-account').textContent=currentUser?'删除当前本地数据':'清除全部登记数据';$('pwd-form').reset();$('pwd-msg').textContent='';show('screen-settings');}
+function updatePrefs(){prefs={reversals:$('pref-reversals').checked,motion:$('pref-motion').checked,theme:$('pref-theme').value};if(store(prefsKey(),prefs))$('pref-status').textContent='设置已自动保存。';applyPrefs();}
+function exportData(){const data={version:2,profile:currentUser||'访客',exportedAt:new Date().toISOString(),history:histories(),daily:dailyRecords(),preferences:prefs};const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.href=url;a.download=`星语塔罗记录-${localDate()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('记录导出为JSON文件。');}
+//新数据使用标准PBKDF2；旧SHA-256数据在验证成功后升级。不提供不安全的自制散列兜底。
+const hex=a=>[...new Uint8Array(a)].map(b=>b.toString(16).padStart(2,'0')).join('');
+const newSalt=()=>hex(crypto.getRandomValues(new Uint8Array(16)));
+async function hashPassword(password,salt,algorithm='PBKDF2',iterations=600000){if(!crypto.subtle) throw new Error('本地资料密码功能需要安全环境，请用 HTTPS 或本地开发服务器打开。');const data=new TextEncoder().encode(password);if(algorithm==='SHA-256'){return hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(salt+':'+password)));}const key=await crypto.subtle.importKey('raw',data,'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt), iterations, hash:'SHA-256'}, key, 256));}
+异步函数 verifyPassword(p,u){return wait hashPassword(p,u.salt,u.algorithm||'SHA-256',u.iterations||600000)===u.hash;}
+function setAuthMode(mode){authMode=mode;$('tab-login').classList.toggle('on',mode==='login');$('tab-register').classList.toggle('on',mode==='register');$('auth-pass2').classList.toggle('hidden',mode==='login');$('auth-pass2').required=mode==='register';$('btn-auth').textContent=mode==='login'?'登录':'创建本地资料';$('auth-msg').textContent='';}
+async function commitAuth(e){e.preventDefault();const nick=$('auth-nick').value.trim(),p=$('auth-pass').value,users=load('tarot_users',{});if(!nick||p.length<6)return $('auth-msg').textContent='请填写昵称和至少 6 ';if(['guest','__proto__','prototype','constructor'].includes(nick))return $('auth-msg').textContent='请换一个昵称。';$('btn-auth').disabled=true;try{if(authMode==='register'){if(Object.hasOwn(users,nick))return $('auth-msg').textContent='此昵称已已，请登录或更换昵称。';if(p!==$('auth-pass2').value)return $('auth-msg').textContent='两次存在密码不一致。';const salt=newSalt();users[nick]={salt,hash:await hashPassword(p,salt),算法:'PBKDF2',迭代次数:600000,createdAt:Date.now()};if(!store('tarot_users',users))return;}else{const u=Object.hasOwn(users,nick)?users[nick]:null;if(!u||!await verifyPassword(p,u))return $('auth-msg').textContent='昵称或密码不正确。';if(!u.algorithm){const salt=newSalt();users[nick]={...u,salt,hash:await hashPassword(p,salt),algorithm:'PBKDF2',iterations:600000};store('tarot_users',users);}}store('tarot_current_user',nick);$('auth-form').reset();enterApp(nick);toast('已进入本地资料。');}catch(err){$('auth-msg').textContent=err.message;}finally{$('btn-auth').disabled=false;}}
+$('pwd-form').onsubmit=async e=>{e.preventDefault();const users=load('tarot_users',{}),u=users[currentUser],p=$('pwd-new').value,b=$('pwd-form').querySelector('button');b.disabled=true;try{if(!u||!await verifyPassword($('pwd-old').value,u))return $('pwd-msg').textContent='当前密码不正确。';if(p.length<6||p!==$('pwd-new2').value)return $('pwd-msg').textContent='新密码至少6位，且两次输入需一致。';const salt=newSalt();用户[currentUser]={...u,salt,hash:await hashPassword(p,salt),算法:'PBKDF2',迭代次数:600000};if(store('tarot_users',users)){$('pwd-form').reset();$('pwd- msg').textContent='';toast('本地资料密码已修改。');}}catch(err){$('pwd-msg').textContent=err.message;}finally{b.disabled=false;}};
+$('btn-clear-history').onclick=()=>{if(!confirm('清空当前资料全部抽牌历史？无法恢复，每日抽牌无法清除。'))return;remove(historyKey());$('set-count').textContent='0 次';toast('抽牌历史已清空。');};
+$('btn-clear-daily').onclick=()=>{if(!confirm('清除当前资料全部每日牌与感想？无法恢复，今天将允许重新抽取。'))return;remove(dailyKey());toast('每日牌与感想已清除。');};
+$('btn-delete-account').onclick=()=>{if(!confirm(`删除${currentUser?'本地资料「'+currentUser+'」':'访客数据'}及其全部记录、每日牌、设置和未完成抽牌？无法恢复。`))return;[historyKey(),sessionKey(),dailyKey(),prefsKey()].forEach(remove);if(currentUser){const u=load('tarot_users',{});delete u[currentUser];store('tarot_users',u);remove('tarot_current_user');}enterApp(null);toast('数据已清除。');};
+$('brand-home').onclick=$('nav-home').onclick=goMenu;
+$('nav-daily').onclick=$('menu-daily').onclick=openDaily;
+$('nav-library').onclick=$('menu-library').onclick=openLibrary;
+$('menu-new').onclick=goHome;
+$('menu-history').onclick=$('btn-history').onclick=openHistory;
+$('btn-history-back').onclick=$('btn-history-top-back').onclick=()=>{if(historyReturn==='screen-menu')goMenu();else show(historyReturn);};
+$('btn-user').onclick=openSettings;
+$('btn-settings-back').onclick=()=>{if(settingsReturn==='screen-menu')goMenu();else if(settingsReturn==='screen-daily')openDaily();else show(settingsReturn);};
+$('btn-start').onclick=startReading;
+$('btn-back').onclick=()=>{if(confirm('结束当前抽牌？未保存的抽牌将被清除。')){clearSession();goMenu();}};
+$('btn-reveal').onclick=confirmSelection;
+$('btn-flip-all').onclick=()=>session.selected.forEach((_,i)=>flipCard(i));
+$('btn-save').onclick=saveToHistory;
+$('btn-detail-back').onclick=openHistory;
+$('btn-detail-del').onclick=deleteDetail;
+$('library-search').oninput=renderLibrary;
+$('dialog-close').onclick=()=>$('card-dialog').close();
+$('card-dialog').onclick=e=>{if(e.target===$('card-dialog')){const r=$('card-dialog').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$('card-dialog').close();}};
+['pref-reversals','pref-motion','pref-theme'].forEach(id=>$(id).onchange=updatePrefs);
+$('history-export').onclick=$('btn-export').onclick=exportData;
+$('btn-logout').onclick=logout;
+$('btn-auth-entry').onclick=()=>{setAuthMode('login');show('screen-auth');};
+$('tab-login').onclick=()=>setAuthMode('login');$('tab-register').onclick=()=>setAuthMode('register');$('auth-form').onsubmit=submitAuth;
+document.querySelectorAll('[data-home]').forEach(b=>b.onclick=goMenu);
+renderSpreads(); renderQuick();
+const remembered=load('tarot_current_user',null)||(()=>{try{return localStorage.getItem('tarot_current_user');}catch{return null;}})();
+enterApp(remembered&&Object.hasOwn(load('tarot_users',{}),remembered)?remembered:null);
